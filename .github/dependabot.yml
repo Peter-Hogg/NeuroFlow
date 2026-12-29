@@ -5,7 +5,33 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      fsspec-stack:
+        patterns:
+          - "fsspec"
+          - "s3fs"
+      python-minor-and-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "fsspec"
+          - "s3fs"
+        update-types:
+          - "minor"
+          - "patch"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "monthly"
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
+      github-actions-minor-and-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "github/codeql-action*"
+        update-types:
+          - "minor"
+          - "patch"
