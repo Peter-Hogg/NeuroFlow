@@ -102,7 +102,22 @@ traces = movie.extract_traces(
 ```
 
 The trace result is oriented `(time, cell)` and includes `timestamps` and
-`cell_ids`. NeuroFlow chooses the time window from the memory target and source
+`cell_ids` coordinates. Column `k` of `traces` corresponds to global label
+`cell_ids[k]` in the Cellpose `labels` array and `objects` table:
+
+```python
+trace_result = neuroflow.open_result("traces.zarr")
+cell_ids = trace_result.coordinates["cell"].as_dask_array().compute()
+timestamps = trace_result.coordinates["time"].as_dask_array().compute()
+```
+
+When writing filtered traces to a PyNWB `RoiResponseSeries`, keep each
+retained column's `PlaneSegmentation` row index in
+`plane_seg.create_roi_table_region(region=kept_rows, ...)` so every trace
+column still resolves to its exact Cellpose mask after filtering. See
+`uv run python -m examples.traces_to_pynwb` for a complete runnable example.
+
+NeuroFlow chooses the time window from the memory target and source
 chunks; `time_chunk` remains an expert override. The `"4 GiB"` segmentation
 target accommodates the `cpsam` network on CPU; on a CUDA GPU, where the
 weights live in VRAM, `"2 GiB"` suffices.

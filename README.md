@@ -152,6 +152,40 @@ traces = movie.extract_traces(
 assert neuroflow.open_result("fish-traces.zarr").verify().valid
 ```
 
+Each column `k` of `traces` corresponds to global label `cell_ids[k]` in the
+Cellpose `labels` array and `objects` table. Keeping each retained column's
+`PlaneSegmentation` row index in `create_roi_table_region(...)` preserves the
+ROI-to-trace link after filtering in PyNWB:
+
+```python
+trace_result = neuroflow.open_result("region-traces.zarr")
+trace_data = trace_result.arrays["traces"].as_dask_array().compute()
+cell_ids = trace_result.coordinates["cell"].as_dask_array().compute()
+timestamps = trace_result.coordinates["time"].as_dask_array().compute()
+
+seg_result = neuroflow.open_result("region-cellpose.zarr")
+label_image = seg_result.arrays["labels"].as_dask_array().compute()
+# For 2-D planes add image_mask=(label_image == cid); for 3-D volumes use voxel_mask.
+label_to_row = {int(cid): row for row, cid in enumerate(cell_ids)}
+kept_cols = [col for col, cid in enumerate(cell_ids) if (label_image == cid).sum() >= 15]
+kept_rows = [label_to_row[int(cell_ids[col])] for col in kept_cols]
+
+roi_region = plane_seg.create_roi_table_region(
+    region=kept_rows, description="Cellpose ROIs retained after filtering"
+)
+rrs = RoiResponseSeries(
+    name="RoiResponseSeries",
+    data=trace_data[:, kept_cols],  # already (time, cell)
+    rois=roi_region,
+    unit="a.u.",
+    timestamps=timestamps,
+)
+```
+
+See [examples/dandi_region_traces.py](examples/dandi_region_traces.py) (which
+exports `region-traces.nwb` directly) and the network-free
+`uv run python -m examples.traces_to_pynwb` for complete runnable versions.
+
 `memory_limit` is an approximate **total process-memory target** — the number a
 user on resource-constrained commodity hardware means by "stay under 2 GiB" —
 not a per-task allowance. The planner

@@ -5,6 +5,7 @@ At a glance:
 | Example | Network | Data moved | Extras | Runtime |
 |---|---|---|---|---|
 | `local_nwb_zarr` | none | ~1 MiB, generated locally | none | seconds |
+| `traces_to_pynwb` | none | ~1 MiB, generated locally | none | seconds |
 | `dandi_hdf5` | DANDI | bounded region (~MiB) | none | seconds–minutes |
 | `dandi_region_traces` | DANDI | ~504 MB (13% of movie) | `cellpose` | ~30–60 min |
 | `dandi_fish_projection` | DANDI | ~GBs (50 frames × 29 planes) | none | minutes–hour |
@@ -31,6 +32,29 @@ reopens the output as a lazy Dask array.
 
 All generated files live in `examples/_output/`, which is ignored by Git. The
 example uses only NeuroFlow's core dependencies and never accesses the network.
+
+## Mapping traces back to segmentation masks and PyNWB ROIs
+
+```bash
+uv run python -m examples.traces_to_pynwb
+```
+
+NeuroFlow stores extracted traces as a `(time, cell)` array alongside
+`timestamps` and `cell_ids` coordinate arrays, accessible via
+`neuroflow.open_result(traces_path).coordinates["cell"]`. Column `k` of
+`traces` corresponds to global label `cell_ids[k]` in the segmentation
+`labels` array and `objects` table (whether produced by
+`projection.cellpose(...)` or `SegmentationFunctionAdapter`).
+
+This network-free example runs a small synthetic `TwoPhotonSeries` through
+projection, segmentation, and `extract_traces`, populates a PyNWB
+`PlaneSegmentation` table with one row per ROI mask (including its NeuroFlow
+`label_id`), filters out small and inactive ROIs, and links the filtered
+`(time, cell)` trace columns back to their exact `PlaneSegmentation` row
+indices via `plane_seg.create_roi_table_region(region=kept_seg_rows, ...)`
+inside a `RoiResponseSeries`. On reopen, it verifies that every filtered trace
+column resolves back to the exact Cellpose/segmentation mask and source-movie
+mean.
 
 ## Remote NWB-HDF5 from DANDI
 

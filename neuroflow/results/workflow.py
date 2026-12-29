@@ -254,6 +254,20 @@ class PersistedResult:
         return {}
 
     @property
+    def coordinates(self) -> dict[str, ArrayResult]:
+        output = self.provenance_record.get("output", {})
+        if not isinstance(output, dict):
+            return {}
+        coords = output.get("coordinates")
+        if isinstance(coords, dict):
+            return {
+                str(axis): ArrayResult(self.uri, str(component))
+                for axis, component in coords.items()
+                if isinstance(axis, str) and isinstance(component, str)
+            }
+        return {}
+
+    @property
     def provenance(self) -> dict[str, object]:
         return self.provenance_record
 

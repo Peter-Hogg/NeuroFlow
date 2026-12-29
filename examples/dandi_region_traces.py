@@ -31,10 +31,18 @@ import argparse
 import json
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
+from pynwb import NWBHDF5IO, NWBFile
+from pynwb.ophys import (
+    Fluorescence,
+    ImageSegmentation,
+    OpticalChannel,
+    RoiResponseSeries,
+)
 
 import neuroflow
 from neuroflow.selection import NWBQuery
@@ -127,6 +135,13 @@ def run_example(config: RegionTracesConfig) -> dict[str, object]:
         if not verification.valid:
             raise RuntimeError("traces failed integrity verification")
 
+        nwb_path = root / "region-traces.nwb"
+        roi_mapping = export_traces_to_nwb(
+            seg_path=root / "region-cellpose.zarr",
+            traces_path=traces_path,
+            output_nwb=nwb_path,
+        )
+
         stats = source.io_stats()
         trace_shape = tuple(int(value) for value in traces.shape)
         movie_dtype = np.dtype(selected.metadata.dtype)
@@ -146,6 +161,8 @@ def run_example(config: RegionTracesConfig) -> dict[str, object]:
             "traces_shape": list(trace_shape),
             "cells": trace_shape[1] if len(trace_shape) == 2 else None,
             "timepoints": trace_shape[0] if trace_shape else None,
+            "nwb_output": str(nwb_path),
+            "roi_mapping": roi_mapping,
             "cellpose_device": device.to_dict(),
             "total_logical_bytes": total_logical,
             "region_logical_bytes": region_logical,
@@ -167,6 +184,122 @@ def run_example(config: RegionTracesConfig) -> dict[str, object]:
         return summary
     finally:
         source.close()
+
+
+def export_traces_to_nwb(
+    *,
+    seg_path: Path,
+    traces_path: Path,
+    output_nwb: Path,
+    min_voxels: int = 1,
+) -> list[dict[str, int]]:
+    """Link (time, cell) trace columns to Cellpose masks in a PyNWB file.
+
+    Every segmented ROI is written as a row in ``PlaneSegmentation`` with its
+    2-D ``image_mask`` and NeuroFlow ``label_id``.  When columns are filtered
+    (here by ``min_voxels``), ``create_roi_table_region(region=kept_rows, ...)``
+    keeps each trace column's original ``PlaneSegmentation`` row index on the
+    ``RoiResponseSeries``.
+    """
+    trace_result = neuroflow.open_result(traces_path)
+    trace_matrix = trace_result.arrays["traces"].as_dask_array().compute()
+    cell_ids = trace_result.coordinates["cell"].as_dask_array().compute()
+    timestamps = trace_result.coordinates["time"].as_dask_array().compute()
+
+    seg_result = neuroflow.open_result(seg_path)
+    label_image = seg_result.arrays["labels"].as_dask_array().compute()
+    objects = seg_result.tables["objects"].as_dask_dataframe().compute()
+    objects_by_id = objects.set_index("label_id")
+
+    nwbfile = NWBFile(
+        session_description="Cellpose masks and extracted traces from NeuroFlow",
+        identifier=f"neuroflow-{traces_path.stem}",
+        session_start_time=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+    device = nwbfile.create_device(name="Microscope")
+    imaging_plane = nwbfile.create_imaging_plane(
+        name="ImagingPlane",
+        optical_channel=OpticalChannel(
+            name="OpticalChannel",
+            description="Two-photon fluorescence channel",
+            emission_lambda=510.0,
+        ),
+        description="Two-photon imaging plane",
+        device=device,
+        excitation_lambda=920.0,
+        indicator="GCaMP",
+        location="cortex",
+    )
+    ophys = nwbfile.create_processing_module(
+        name="ophys",
+        description="Cellpose segmentation and extracted fluorescence traces",
+    )
+    img_seg = ImageSegmentation(name="ImageSegmentation")
+    ophys.add(img_seg)
+    plane_seg = img_seg.create_plane_segmentation(
+        name="PlaneSegmentation",
+        description="Cellpose ROI masks from NeuroFlow",
+        imaging_plane=imaging_plane,
+    )
+    plane_seg.add_column(
+        name="label_id",
+        description="Global uint64 label ID from NeuroFlow segmentation",
+    )
+    plane_seg.add_column(
+        name="voxel_count",
+        description="Number of pixels in the Cellpose mask",
+    )
+
+    label_to_seg_row: dict[int, int] = {}
+    for seg_row, raw_label_id in enumerate(cell_ids):
+        label_id = int(raw_label_id)
+        voxel_count = int(objects_by_id.loc[label_id, "voxel_count"])
+        plane_seg.add_roi(
+            image_mask=(label_image == label_id).astype(np.float32),
+            label_id=label_id,
+            voxel_count=voxel_count,
+        )
+        label_to_seg_row[label_id] = seg_row
+
+    kept_columns: list[int] = []
+    kept_seg_rows: list[int] = []
+    mapping: list[dict[str, int]] = []
+    for col_idx, raw_label_id in enumerate(cell_ids):
+        label_id = int(raw_label_id)
+        voxel_count = int(objects_by_id.loc[label_id, "voxel_count"])
+        if voxel_count >= min_voxels:
+            seg_row = label_to_seg_row[label_id]
+            kept_columns.append(col_idx)
+            kept_seg_rows.append(seg_row)
+            mapping.append(
+                {
+                    "trace_column": len(kept_columns) - 1,
+                    "segmentation_row": seg_row,
+                    "label_id": label_id,
+                    "voxel_count": voxel_count,
+                }
+            )
+
+    if kept_columns:
+        fluorescence = Fluorescence()
+        ophys.add(fluorescence)
+        roi_region = plane_seg.create_roi_table_region(
+            region=kept_seg_rows,
+            description="Cellpose ROIs retained after filtering",
+        )
+        fluorescence.add_roi_response_series(
+            RoiResponseSeries(
+                name="RoiResponseSeries",
+                data=trace_matrix[:, kept_columns],
+                rois=roi_region,
+                unit="a.u.",
+                timestamps=timestamps,
+            )
+        )
+
+    with NWBHDF5IO(path=str(output_nwb), mode="w") as io:
+        io.write(nwbfile)
+    return mapping
 
 
 def parse_args(

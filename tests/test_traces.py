@@ -45,7 +45,17 @@ def test_trace_extraction_combines_one_label_across_z_planes(tmp_path: Path) -> 
         traces.compute(), np.array([[3, 20], [7, 40]], dtype=np.float32)
     )
     assert traces.source.identity.checksum
-    assert neuroflow.open_result(tmp_path / "traces.zarr").verify().valid
+    persisted = neuroflow.open_result(tmp_path / "traces.zarr")
+    assert persisted.verify().valid
+    assert set(persisted.coordinates) == {"time", "cell"}
+    np.testing.assert_array_equal(
+        persisted.coordinates["cell"].as_dask_array().compute(),
+        np.array([1, 2], dtype=np.uint64),
+    )
+    np.testing.assert_array_equal(
+        persisted.coordinates["time"].as_dask_array().compute(),
+        np.array([0.0, 1.0], dtype=np.float64),
+    )
     traces.close()
     labels.close()
     movie.close()

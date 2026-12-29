@@ -5,6 +5,7 @@ The repository examples are executable analyses, not pseudocode. At a glance:
 | Example | Network | Data moved | Extras | Runtime |
 |---|---|---|---|---|
 | `examples.local_nwb_zarr` | none | ~1 MiB, generated locally | none | seconds |
+| `examples.traces_to_pynwb` | none | ~1 MiB, generated locally | none | seconds |
 | `examples.dandi_hdf5` | DANDI | bounded region (~MiB) | none | seconds–minutes |
 | `examples.dandi_region_traces` | DANDI | ~504 MB (13% of movie) | `cellpose` | ~30–60 min |
 | `examples.dandi_fish_projection` | DANDI | ~GBs (50 frames × 29 planes) | none | minutes–hour |
@@ -21,6 +22,18 @@ uv run python -m examples.local_nwb_zarr
 ```
 
 Use this first because it requires no network and exercises durable resume.
+
+## Mapping traces to segmentation masks and PyNWB ROIs
+
+```bash
+uv run python -m examples.traces_to_pynwb
+```
+
+This network-free example shows how each column `k` of NeuroFlow's `(time, cell)`
+trace output maps back to global label `cell_ids[k]` in the Cellpose or
+segmentation `labels` array and `objects` table, and how to preserve each
+column's `PlaneSegmentation` row index across filtering via PyNWB's
+`create_roi_table_region(...)` and `RoiResponseSeries`.
 
 ## Remote NWB-HDF5 preview
 
